@@ -1,0 +1,192 @@
+import streamlit as st
+import pandas as pd
+import joblib
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.preprocessing import LabelEncoder
+
+
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    matthews_corrcoef,
+    roc_auc_score,
+    confusion_matrix
+)
+
+# -------------------------------
+# App Title
+# -------------------------------
+st.set_page_config(page_title="Stellar Classification", layout="centered")
+# Theme support: Dark / Light (UI-only, widgets keep behavior)
+def _apply_theme(theme: str = "Dark"):
+    css = """
+        <style>
+        .stApp { background: linear-gradient(180deg,#f6fbff 0%, #e6f7ff 100%); color: #04202a; }
+        h1,h2,h3,p,label,span { color: #04202a !important; }
+        /* Buttons for light theme */
+        button[role="button"] { background: linear-gradient(90deg,#05668d 0%, #028090 100%) !important; color: #ffffff !important; border-radius:12px !important; }
+        button[role="button"]:hover, button[role="button"]:focus { color: #ffffff !important; }
+        /* Inputs/selectbox */
+        div[role="listbox"], input, textarea { background: rgba(2,16,24,0.04) !important; color: #04202a !important; }
+        /* Make selectbox appear as a dropdown (remove editable line) */
+        .stSelectbox [role="combobox"] input { background: transparent !important; border: none !important; caret-color: transparent !important; color: inherit !important; }
+        /* File uploader - dropzone + browse button (light theme) */
+        [data-testid="stFileUploadDropzone"] {
+            background: linear-gradient(180deg, rgba(2,16,24,0.02), rgba(255,255,255,0.02)) !important;
+            border: 2px dashed rgba(4,104,130,0.22) !important;
+            padding: 16px !important;
+            border-radius: 10px !important;
+            color: #04202a !important;
+        }
+        [data-testid="stFileUploadDropzone"] * { color: #04202a !important; }
+        [data-testid="stFileUploadDropzone"] button,
+        [data-testid="stFileUploadDropzone"] .stButton>button {
+            background: linear-gradient(90deg,#028090,#05668d) !important;
+            color: #ffffff !important;
+            border-radius: 8px !important;
+            padding: 8px 12px !important;
+            border: none !important;
+        }
+        [data-testid="stFileUploadDropzone"] button:hover,
+        [data-testid="stFileUploadDropzone"] .stButton>button:hover {
+            filter: brightness(1.05) !important;
+        }
+        /* Sidebar */
+        [data-testid="stSidebar"] { background: linear-gradient(180deg, #f1fbff, #e9f7fb) !important; color: #04202a !important; }
+        /* Metric */
+        [data-testid="metric-container"] { background: rgba(255,255,255,0.9) !important; color: #04202a !important; }
+        </style>
+        """
+    st.markdown(css, unsafe_allow_html=True)
+
+
+# Apply theme (default)
+_apply_theme()
+
+st.title("☄️ Stellar Object Classification")
+st.write(
+        "This app classifies celestial objects into **Star**, **Galaxy**, or **Quasar** "
+        "using multiple machine learning models."
+)
+
+st.subheader("📥 Sample Test Dataset")
+
+with open("test.csv", "rb") as file:
+    st.download_button(
+        label="Download test.csv",
+        data=file,
+        file_name="test.csv",
+        mime="text/csv"
+    )
+
+# -------------------------------
+# Load Models and Scaler
+# -------------------------------
+models = {
+    "🤖 Logistic Regression": joblib.load("models/logistic_regression.pkl"),
+    "🌳 Decision Tree": joblib.load("models/decision_tree.pkl"),
+    "👥 KNN": joblib.load("models/knn.pkl"),
+    "🎯 Naive Bayes": joblib.load("models/naive_bayes.pkl"),
+    "🌲 Random Forest": joblib.load("models/random_forest.pkl"),
+    "⚡ XGBoost": joblib.load("models/xgboost.pkl"),
+}
+
+scaler = joblib.load("models/scaler.pkl")
+
+# -------------------------------
+# Upload CSV
+# -------------------------------
+uploaded_file = st.file_uploader(
+    "📤 Upload Test Dataset (CSV format only)",
+    type=["csv"]
+)
+
+if uploaded_file is not None:
+
+    # -------------------------------
+    # Read and preprocess data
+    # -------------------------------
+    df = pd.read_csv(uploaded_file)
+
+    cols_to_drop = [
+        "obj_ID",
+        "run_ID",
+        "rerun_ID",
+        "cam_col",
+        "field_ID",
+        "spec_obj_ID"
+    ]
+
+    df.drop(columns=cols_to_drop, inplace=True, errors="ignore")
+
+    # Encode target column exactly like in training
+    label_encoder = LabelEncoder()
+    df["class"] = label_encoder.fit_transform(df["class"])
+
+    X = df.drop("class", axis=1)
+    y = df["class"]
+
+    # Scale input features
+    X_scaled = scaler.transform(X)
+
+    # -------------------------------
+    # Model selection
+    # -------------------------------
+    model_name = st.selectbox(
+        "Select Machine Learning Model 🤖",
+        list(models.keys())
+    )
+
+    model = models[model_name]
+
+    # -------------------------------
+    # Prediction
+    # -------------------------------
+    y_pred = model.predict(X_scaled)
+
+    # -------------------------------
+    # Evaluation Metrics
+    # -------------------------------
+    st.subheader("📊 Evaluation Metrics")
+
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Accuracy", round(accuracy_score(y, y_pred), 4))
+    col2.metric("Precision", round(precision_score(y, y_pred, average="macro"), 4))
+    col3.metric("Recall", round(recall_score(y, y_pred, average="macro"), 4))
+
+    col4, col5, col6 = st.columns(3)
+    col4.metric("F1 Score", round(f1_score(y, y_pred, average="macro"), 4))
+    col5.metric("MCC", round(matthews_corrcoef(y, y_pred), 4))
+
+    if hasattr(model, "predict_proba"):
+        y_proba = model.predict_proba(X_scaled)
+        auc = roc_auc_score(
+            y,
+            y_proba,
+            multi_class="ovr",
+            average="macro"
+        )
+        col6.metric("AUC", round(auc, 4))
+
+    # -------------------------------
+    # Confusion Matrix
+    # -------------------------------
+    st.subheader("🔲 Confusion Matrix")
+
+    cm = confusion_matrix(y, y_pred)
+
+    fig, ax = plt.subplots()
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt="d",
+        cmap="Blues",
+        ax=ax
+    )
+    ax.set_xlabel("Predicted Label")
+    ax.set_ylabel("True Label")
+
+    st.pyplot(fig)
